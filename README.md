@@ -57,8 +57,6 @@ La simulación evoluciona a una cuadrícula de **32 × 24 celdas**, que sigue si
 - **Radares virtuales:** detección local de pasos por posiciones de radar dentro de la simulación.
 - **Persecuciones:** identificación visual del infractor y comportamiento posterior a la captura.
 
-La versión actual mantiene el mapa en **32 × 24**. La referencia a otras dimensiones en conversaciones anteriores fue una confusión; no se ha cambiado a 40 × 32.
-
 El renderizado se ha mantenido en torno a **5 FPS estables** en las pruebas realizadas. Alcanzar 10 FPS es un objetivo de optimización, no una capacidad que se dé por conseguida.
 
 ### Alpha 3.0 — Comunicación UART unidireccional
