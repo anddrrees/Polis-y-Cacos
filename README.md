@@ -29,7 +29,7 @@ El Arduino será la autoridad sobre las reglas de la infraestructura urbana:
 - Comprobar los cruces de semáforo en función del estado real que controla.
 - Devolver a la ESP32 las decisiones y eventos confirmados para que esta actualice la simulación.
 
-**Importante:** estas son las responsabilidades previstas para la arquitectura final. En la versión actual ya se ha probado la recepción de telemetría ESP32 → Arduino, pero la validación de radares y el control de semáforos todavía están pendientes de implementación e integración.
+**Estado:** Versión **Beta 1 alcanzada, validada en hardware real y con estabilidad confirmada**. La arquitectura distribuida está plenamente operativa: el Arduino Uno controla tanto la validación de los 3 radares como los ciclos de semáforos de 5 estados, y la ESP32 ejecuta la simulación a 10 FPS estables con renderizado incremental y panel táctil de dos vistas.
 
 ---
 
@@ -57,6 +57,8 @@ La simulación evoluciona a una cuadrícula de **32 × 24 celdas**, que sigue si
 - **Radares virtuales:** detección local de pasos por posiciones de radar dentro de la simulación.
 - **Persecuciones:** identificación visual del infractor y comportamiento posterior a la captura.
 
+La versión actual mantiene el mapa en **32 × 24**. La referencia a otras dimensiones en conversaciones anteriores fue una confusión; no se ha cambiado a 40 × 32.
+
 El renderizado se ha mantenido en torno a **5 FPS estables** en las pruebas realizadas. Alcanzar 10 FPS es un objetivo de optimización, no una capacidad que se dé por conseguida.
 
 ### Alpha 3.0 — Comunicación UART unidireccional
@@ -72,16 +74,43 @@ Primera integración funcional entre la ESP32 y el Arduino Uno.
 
 Esta versión demuestra que el enlace físico y la transmisión unidireccional funcionan. **Todavía no existe comunicación bidireccional validada:** el Arduino aún no devuelve decisiones a la ESP32.
 
-### Alpha 3.1 — Comunicación UART bidireccional (siguiente hito)
+### Alpha 3.1 — Comunicación UART bidireccional (validada)
 
-El siguiente paso será habilitar el canal de retorno:
+Se habilitó y validó el canal de retorno usando únicamente el conector **`P3`** de la CYD 2,4" (`TX=GPIO 22`, `RX=GPIO 35` con divisor de tensión `5 V → 3,3 V`) y `SoftwareSerial` en el Arduino Uno (`Pin 10 RX`, `Pin 11 TX`) a `9600` baudios:
 
-1. La ESP32 enviará eventos al Arduino.
-2. El Arduino procesará esos eventos y aplicará las reglas de infraestructura que tenga implementadas.
-3. El Arduino devolverá respuestas, confirmaciones o decisiones.
-4. La ESP32 incorporará esas respuestas al comportamiento de la simulación.
+1. La ESP32 envía tramas al Arduino Uno.
+2. El Arduino Uno las procesa y responde por el canal de retorno.
+3. La ESP32 recibe las respuestas de forma no bloqueante sin afectar al renderizado.
 
-Antes de probar la transmisión Arduino → ESP32, hay que revisar y verificar el divisor de tensión preparado para adaptar la señal TX de 5 V del Arduino a los 3,3 V admitidos por las entradas GPIO de la ESP32.
+### Alpha 4.0 — Control de radares en Arduino Uno, 3 radares y botón táctil
+
+Primera versión funcional con delegación real de reglas de tráfico al Arduino Uno:
+
+- **3 radares bidireccionales** vigilando ambos carriles de cada carretera horizontal y dibujados en el césped adyacente para no solaparse con los vehículos:
+  - Radar 1 (`(10, 4..5)`, icono en `(10, 3)`): límite **70 km/h**
+  - Radar 2 (`(20, 12..13)`, icono en `(20, 14)`): límite **60 km/h**
+  - Radar 3 (`(10, 20..21)`, icono en `(10, 19)`): límite **50 km/h**
+- **Autoridad en el Arduino Uno ([`arduino_uno_radares.ino`](arduino_uno_radares/arduino_uno_radares.ino)):** la ESP32 envía `RADAR,<id>,<vehiculoId>,<vel>` al detectar un paso y el Uno valida el límite, devolviendo `INFRACCION,...` u `OK,...`.
+- **Botón táctil `FORZAR INFRACCION` (`XPT2046`, `CS=33`, `IRQ=36`):** selecciona al civil más cercano al **Radar 2** (central), lo acelera y lo dirige hacia el Radar 2 (sin teletransporte) para disparar el flujo completo `ESP32 → Arduino Uno → ESP32` y el despliegue de la Guardia Civil.
+
+### Alpha 5.0 — Semáforos de 5 estados, 10 FPS y contraste de velocidades
+
+- **Semáforos controlados por el Arduino Uno:** máquina de estados no bloqueante de 5 fases (`0: H-Verde/V-Rojo`, `1: H-Amarillo/V-Rojo`, `2: Todo Rojo`, `3: H-Rojo/V-Verde`, `4: H-Rojo/V-Amarillo`) enviada por UART (`SEM,<estado>`) y dibujada en las **9 intersecciones principales `2 × 2`**.
+- **Comportamiento vial:** los civiles (y patrullas rutinarias) se detienen ante rojo y amarillo antes de entrar en el cruce; las patrullas en alerta (`ACUDIENDO` / `PERSIGUIENDO`) pueden saltarse el semáforo.
+- **Renderizado a 10 FPS:** intervalo de refresco reducido de `200 ms` a `100 ms` manteniendo la estabilidad en pantalla.
+- **Mayor rango visual de velocidades:** civiles entre `40 km/h` (`950 ms/celda`) y `130 km/h` (`180 ms/celda`), con patrullas de persecución a `160 ms/celda`.
+- **Enlace UART:** preparado para operar a `9600` o `19200` baudios ajustando `UNO_UART_BAUD` / `ESP_UART_BAUD`.
+
+### Beta 1 — Versión alcanzada, validada y estable
+
+- **Corrección de carriles prohibidos en intersecciones:** al salir de cualquier cruce `TILE_INTERSECTION` hacia una carretera o callejón, solo se permite entrar si el carril destino coincide con la dirección de salida (`exitMask[ny][nx] & DIR_BIT[d]`), eliminando los giros en sentido contrario y los bucles.
+- **Variación dinámica de velocidades en tiempo real:** cada `3,5 s` los civiles ajustan su velocidad (`40–125 km/h`), las patrullas rutinarias varían su ritmo (`380–580 ms/celda`) y el botón demo genera infractores aleatorios entre `110` y `140 km/h`.
+- **Persecuciones más visibles:** duración mínima de `4 s` antes de permitir la captura para poder observar la huida y el despliegue policial completo.
+- **Panel lateral `CONTROL` con 2 vistas táctiles:** tocando el panel lateral con el lápiz se alterna (sin reducir el mapa `32 × 24`) entre la **Vista 1 (Estado/Alertas/Guardias)** y la **Vista 2 (Velocidades en tiempo real de `C1`, `C2`, `C3`, `G1`, `G2` y estado del semáforo `SEM`)**.
+- **Funcionamiento demostrado y estabilidad confirmada:**
+  - Comunicación UART bidireccional estable entre ESP32 y Arduino Uno a `19200` baudios sobre `P3`.
+  - Autoridad real comprobada en el Arduino Uno (sin el Arduino conectado/activo no se generan alertas de radar ni cambian los semáforos).
+  - Prueba autónoma prolongada superada alimentando ambas placas desde *power bank*, sin reinicios, bloqueos ni caídas de FPS (`10 FPS` sostenidos).
 
 ---
 
@@ -89,7 +118,7 @@ Antes de probar la transmisión Arduino → ESP32, hay que revisar y verificar e
 
 ### ESP32-2432S024R — CYD de 2,4"
 
-Configuración de pantalla comprobada:
+Configuración de pantalla y táctil comprobada:
 
 | Señal | GPIO |
 |---|---:|
@@ -100,29 +129,21 @@ Configuración de pantalla comprobada:
 | TFT DC | 2 |
 | TFT RESET | -1 |
 | Backlight (`TFT_BL`) | **27** |
+| Touch CS (`XPT2046`) | **33** |
+| Touch IRQ (`XPT2046`) | **36** |
 
 El GPIO 27 está asociado al backlight de la pantalla en esta placa y no debe reutilizarse para UART.
 
-### Enlace UART probado: ESP32 → Arduino Uno
+### Enlace UART bidireccional probado (solo conector `P3`)
 
-| ESP32 CYD | Arduino Uno R3 | Estado |
+| ESP32 CYD (`P3`) | Arduino Uno R3 | Estado |
 |---|---|---|
-| TX UART (conexión realizada en el pin de CN1 identificado como `IO22`) | Pin 10 (RX) | Recepción probada |
-| GND | GND | Masa común conectada |
+| Pin 1 (`GND`) | `GND` | Masa común conectada |
+| Pin 2 (`GPIO 35`, RX) | `Pin 11` (TX) vía divisor `5 V → 3,3 V` | Validado |
+| Pin 3 (`GPIO 22`, TX) | `Pin 10` (RX) directo (`3,3 V → 5 V`) | Validado |
+| Pin 4 (`GPIO 21`) | *(libre)* | Sin conectar |
 
-- Velocidad probada: **115200 baudios**.
-- La identificación física exacta del pin de CN1 debe anotarse con cuidado: en la serigrafía de la placa se han observado referencias `IO22` repetidas. La prueba se realizó usando uno de esos contactos; conviene confirmar el pinout exacto antes de fijar la conexión como definitiva.
-- La salida TX de 3,3 V de la ESP32 puede conectarse directamente a la entrada RX de 5 V del Arduino Uno.
-- El GND de ambas placas debe estar conectado para compartir la misma referencia eléctrica.
-
-### Canal de retorno pendiente: Arduino Uno → ESP32
-
-La salida TX del Arduino Uno trabaja a 5 V y **no debe conectarse directamente a un GPIO de la ESP32**.
-
-- Se ha preparado un divisor de tensión, pero todavía no se ha verificado eléctricamente ni probado en funcionamiento.
-- El divisor debe reducir los 5 V del TX del Arduino a un nivel adecuado para la entrada de 3,3 V de la ESP32.
-- La conexión de retorno prevista utilizará un GPIO de entrada de la ESP32 expuesto en el conector correspondiente, una vez confirmado el pinout de la revisión concreta de la CYD.
-- No se debe dar por validada la comunicación bidireccional hasta comprobar tanto el divisor como la recepción de datos en la ESP32.
+- Velocidad del protocolo UART: **9600 / 19200 baudios** (configurable mediante `UNO_UART_BAUD` en la ESP32 y `ESP_UART_BAUD` en el Arduino Uno).
 
 ---
 
@@ -136,17 +157,10 @@ La salida TX del Arduino Uno trabaja a 5 V y **no debe conectarse directamente a
 
 ---
 
-## Próximos pasos
+## Posibles mejoras futuras (Beta 2+)
 
-1. Revisar el divisor de tensión preparado para el canal Arduino TX → ESP32 RX y comprobar sus conexiones y valores.
-2. Confirmar el pinout físico exacto del conector de la CYD utilizado para UART.
-3. Implementar y probar la comunicación bidireccional (**Alpha 3.1**).
-4. Diseñar el sketch del Arduino como controlador no bloqueante de semáforos y radares.
-5. Definir los mensajes de evento y respuesta entre ambos microcontroladores.
-6. Integrar la validación de velocidad y los estados de los semáforos en la simulación.
-7. Mejorar el comportamiento de civiles y patrullas, incluyendo la gestión de persecuciones y el retorno de las unidades a patrulla.
-8. Diseñar un mapa vial más claro y realista, manteniendo la cuadrícula lógica de `32 × 24` salvo que una revisión posterior justifique cambiarla.
-9. Investigar la optimización necesaria para pasar de los **5 FPS actuales** a un objetivo de **10 FPS**.
+1. Evaluar nuevas reglas viales, más vehículos o intersecciones adicionales manteniendo la estabilidad actual.
+2. Explorar un visor externo opcional por `Serial` USB o interfaz web si se requiere proyección en pantalla grande.
 
 ---
 
@@ -156,5 +170,8 @@ La salida TX del Arduino Uno trabaja a 5 V y **no debe conectarse directamente a
 |---|---|
 | Alpha 1.0 | Primer mapa de 16 × 16 en la ESP32 CYD |
 | Alpha 2.0 | Simulación ampliada a 32 × 24, tráfico, patrullas, radares virtuales y renderizado incremental |
-| Alpha 3.0 | UART unidireccional ESP32 → Arduino Uno, probada a 115200 baudios |
-| Alpha 3.1 | Objetivo: comunicación UART bidireccional |
+| Alpha 3.0 | UART unidireccional ESP32 → Arduino Uno |
+| Alpha 3.1 | Comunicación UART bidireccional validada en conector `P3` |
+| Alpha 4.0 | 3 radares bidireccionales controlados por Arduino Uno + botón táctil `FORZAR INFRACCION` |
+| Alpha 5.0 | Semáforos de 5 estados controlados por Arduino Uno, renderizado a 10 FPS y contraste `40–130 km/h` |
+| **Beta 1** | **Versión alcanzada y validada: carriles corregidos, velocidades dinámicas, panel táctil de 2 vistas y estabilidad confirmada** |
